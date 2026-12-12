@@ -20,3 +20,12 @@ enabled = true
 
 
 
+
+[observability.logs]
+enabled = true
+
+[vars]
+QQ_EMAIL = "1341369826@qq.com"
+
+
+
