@@ -1,7 +1,6 @@
 // AI 日报 Worker
 // 密钥填在下面的 CONFIG；KV(绑定名 KV) 可选，只用于控制台保存订阅
 // Cron: 0 * * * *   (每小时检查一次，到设定的北京时间才发)
-import { connect } from "cloudflare:sockets";
 
 // ====== 只改这里（引号里填你自己的）======
 const CONFIG = {
@@ -38,6 +37,19 @@ const DEFAULTS = {
 };
 
 const getCfg = async (env) => ({ ...DEFAULTS, ...(await env.KV?.get("cfg", "json")) });
+
+// 已发内容去重：发过的链接记在 KV 的 seen 里，14 天内不再重复抓取
+const getSeen = async (env) => {
+  try { return new Map(((await env.KV?.get("seen", "json")) || []).map((x) => [x.u, x.t])); }
+  catch { return new Map(); }
+};
+const saveSeen = async (env, seen, items) => {
+  if (!env.KV) return;
+  const now = Date.now();
+  for (const i of items) seen.set(i.url, now);
+  const arr = [...seen].filter(([, ts]) => now - ts < 14 * 86400e3).slice(-800).map(([u, ts]) => ({ u, t: ts }));
+  await env.KV.put("seen", JSON.stringify(arr));
+};
 const bjNow = () => new Date(Date.now() + 8 * 3600e3);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
@@ -59,7 +71,7 @@ const clean = (s = "") =>
     .replace(/&quot;/g, '"').replace(/&amp;/g, "&")
     .replace(/\s+/g, " ").trim();
 
-async function rss(url, cfg) {
+async function rss(url, cfg, seen = new Map()) {
   const xml = (await (await get(url)).text()).slice(0, 150000);
   const keys = cfg.keywords.split(/[,，]/).map((k) => k.trim().toLowerCase()).filter(Boolean);
   const blocks = xml.match(/<(item|entry)[\s>][\s\S]*?<\/\1>/g) || [];
@@ -71,19 +83,19 @@ async function rss(url, cfg) {
     desc: clean(pick(b, "description") || pick(b, "summary") || pick(b, "content")).slice(0, 200),
     date: Date.parse(clean(pick(b, "pubDate") || pick(b, "published") || pick(b, "updated"))) || Date.now(),
   }))
-    .filter((i) => i.title && i.url.startsWith("http") && Date.now() - i.date < 48 * 3600e3)
+    .filter((i) => i.title && i.url.startsWith("http") && !seen.has(i.url) && Date.now() - i.date < 48 * 3600e3)
     .filter((i) => !keys.length || keys.some((k) => (i.title + i.desc).toLowerCase().includes(k)))
     .slice(0, cfg.perSource);
 }
 
-async function github(q, cfg, env) {
+async function github(q, cfg, env, seen = new Map()) {
   const since = new Date(Date.now() - 30 * 86400e3).toISOString().slice(0, 10);
   const r = await get(
-    `https://api.github.com/search/repositories?q=${encodeURIComponent(`${q} created:>${since} stars:>30`)}&sort=stars&per_page=${cfg.perSource}`,
+    `https://api.github.com/search/repositories?q=${encodeURIComponent(`${q} created:>${since} stars:>30`)}&sort=stars&per_page=30`,
     env.GH_TOKEN ? { Authorization: `Bearer ${env.GH_TOKEN}` } : {}
   );
   return (await r.json()).items
-    .filter((p) => p.license)
+    .filter((p) => p.license && !seen.has(p.html_url)).slice(0, cfg.perSource)
     .map((p) => ({
       type: "开源项目",
       title: `${p.full_name} ⭐${p.stargazers_count} ${p.license.spdx_id}`,
@@ -92,15 +104,15 @@ async function github(q, cfg, env) {
     }));
 }
 
-async function collect(cfg, env, log = () => {}) {
+async function collect(cfg, env, log = () => {}, sentSeen = new Map()) {
   let done = 0;
   const total = cfg.feeds.length + cfg.ghQueries.length;
   const track = (name, p) => p.then(
     (r) => (log(`读取 ${++done}/${total} ✅ ${name}：${r.length} 条`), r),
     (e) => { log(`读取 ${++done}/${total} ❌ ${name}：${e.message}`); throw e; });
   const results = await Promise.allSettled([
-    ...cfg.feeds.map((u) => track(new URL(u).hostname, rss(u, cfg))),
-    ...cfg.ghQueries.map((q) => track("GitHub " + q, github(q, cfg, env))),
+    ...cfg.feeds.map((u) => track(new URL(u).hostname, rss(u, cfg, sentSeen))),
+    ...cfg.ghQueries.map((q) => track("GitHub " + q, github(q, cfg, env, sentSeen))),
   ]);
   const seen = new Set();
   const items = results.flatMap((r) => r.value || [])
@@ -110,7 +122,7 @@ async function collect(cfg, env, log = () => {}) {
     log("新闻源全部落空，改用免费备用搜索…");
     try {
       const found = await freeSearch(cfg);
-      items.push(...found);
+      items.push(...found.filter((i) => !sentSeen.has(i.url)));
       log(`备用搜索找到 ${found.length} 条`);
     } catch (e) {
       errors.push(e.message);
@@ -197,6 +209,7 @@ const b64 = (s) => {
 };
 
 async function sendMail(env, to, subject, html) {
+  const { connect } = await import("cloudflare:sockets");
   const sock = connect({ hostname: "smtp.qq.com", port: 465 }, { secureTransport: "on" });
   const reader = sock.readable.getReader(), writer = sock.writable.getWriter();
   const dec = new TextDecoder(), enc = new TextEncoder();
@@ -243,13 +256,15 @@ async function sendMail(env, to, subject, html) {
 async function run(env, send = true, log = () => {}) {
   const cfg = await getCfg(env);
   log("开始抓取…");
-  const { items, errors } = await collect(cfg, env, log);
+  const seen = await getSeen(env);
+  const { items, errors } = await collect(cfg, env, log, seen);
   if (!items.length) throw new Error("没抓到内容: " + errors.join("; "));
   log(`抓到 ${items.length} 条，交给 ${cfg.model} 写作…`);
   const html = render(await write(cfg, env, items, log), items);
   if (send) {
     log("正在发邮件…");
     await sendMail(env, cfg.to, `AI日报 ${bjNow().toISOString().slice(0, 10)}`, html);
+    await saveSeen(env, seen, items);
   }
   log(send ? "✅ 发送成功，去邮箱看看" : "✅ 预览生成好了");
   return { ok: true, sent: send, count: items.length, errors, html };
@@ -312,6 +327,24 @@ async function save(){try{JSON.parse(c.value)}catch(e){o.textContent='JSON 格�
 
 export default {
   async fetch(req, rawEnv) {
+    try { return await handleFetch(req, rawEnv); }
+    catch (e) {
+      const { pathname } = new URL(req.url);
+      return pathname.startsWith("/api/")
+        ? Response.json({ error: e.message }, { status: 500 })
+        : new Response("Worker 出错：" + e.message, { status: 500, headers: { "Content-Type": "text/plain;charset=utf-8" } });
+    }
+  },
+
+  async scheduled(event, rawEnv, ctx) {
+    const env = withConfig(rawEnv);
+    const cfg = await getCfg(env);
+    if (cfg.enabled && bjNow().getUTCHours() === Number(cfg.hour))
+      ctx.waitUntil(run(env).catch((e) => console.log("定时发送失败：" + e.message)));
+  },
+};
+
+async function handleFetch(req, rawEnv) {
     const env = withConfig(rawEnv);
     const { pathname } = new URL(req.url);
     if (pathname === "/") return new Response(PAGE, { headers: { "Content-Type": "text/html;charset=utf-8" } });
@@ -337,11 +370,4 @@ export default {
     } catch (e) {
       return Response.json({ error: e.message }, { status: 500 });
     }
-  },
-
-  async scheduled(event, rawEnv, ctx) {
-    const env = withConfig(rawEnv);
-    const cfg = await getCfg(env);
-    if (cfg.enabled && bjNow().getUTCHours() === Number(cfg.hour)) ctx.waitUntil(run(env));
-  },
-};
+}
