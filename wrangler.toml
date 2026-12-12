@@ -1,4 +1,20 @@
 name = "ai-daily-worker"
 main = "worker.js"
-compatibility_date = "2025-01-01"
+compatibility_date = "2025-09-01"
 workers_dev = true
+
+[triggers]
+crons = ["0 * * * *"]
+
+[[kv_namespaces]]
+binding = "KV"
+id = "bfbb481e6f6f49f7b5656353b8ab61cf"
+
+[observability]
+enabled = true
+
+[observability.logs]
+enabled = true
+
+[vars]
+QQ_EMAIL = "1341369826@qq.com"
