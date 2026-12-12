@@ -5,3 +5,18 @@ workers_dev = true
 
 [triggers]
 crons = ["0 * * * *"]
+
+[[kv_namespaces]]
+binding = "KV"
+id = "bfbb481e6f6f49f7b5656353b8ab61cf"
+
+[observability]
+enabled = true
+
+
+
+
+
+
+
+
