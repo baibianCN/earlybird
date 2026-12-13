@@ -2,51 +2,46 @@
 
 每天早上自动抓 AI 新闻和 GitHub 热门项目，用智谱大模型写成一篇日报，发到你的 QQ 邮箱。跑在 Cloudflare Workers 上，免费。
 
-## 部署（照着做，5 分钟）
+## 部署（最省事，全程点网页，5 分钟）
 
-### 1. 克隆代码
+### 1. 复制代码
 
-```bash
-git clone https://github.com/baibianCN/earlybird.git
-cd earlybird
+打开本仓库的 `worker.js`，点右上角复制按钮，把代码全部复制下来。
+
+### 2. 把配置直接写进代码
+
+在代码最上面的 `CONFIG` 里填你自己的（只改引号里的内容）：
+
+```js
+const CONFIG = {
+  ZHIPU_KEY: "你的智谱Key",
+  QQ_EMAIL: "你的QQ邮箱",
+  QQ_AUTH_CODE: "你的邮箱授权码",
+  ADMIN_TOKEN: "自己编一个控制台密码",
+  GH_TOKEN: "",   // 可不填
+};
 ```
 
-### 2. 建一个 KV 命名空间
+⚠️ 填好真实密钥的代码不要再提交到公开仓库，自己部署用就行。
 
-Cloudflare 控制台 → **存储和数据库 → KV → 创建命名空间**，名字随便起（比如 `ai-daily-kv`）。记下它的 **ID**。
+### 3. 粘贴部署
 
-### 3. 改 wrangler.toml
+Cloudflare 控制台 → **Workers 和 Pages → 创建 → 创建 Worker**，把代码粘贴进编辑器，点**部署**。
 
-把 KV 的 ID 填进去，其他不用动：
+### 4. 绑 KV（存配置和防重复记录）
 
-```toml
-[[kv_namespaces]]
-binding = "KV"
-id = "你的KV的ID"
-```
+1. 控制台 → **存储和数据库 → KV → 创建命名空间**，名字随便起。
+2. 回到 Worker → **设置 → 绑定 → 添加绑定 → KV 命名空间**，变量名填 `KV`，选刚建的命名空间。
 
-### 4. 部署
-
-```bash
-npx wrangler deploy
-```
-
-### 5. 填密钥
-
-Cloudflare 控制台 → **Workers 和 Pages → ai-daily-worker → 设置 → 变量和密钥**，加这 4 个（类型选「密钥」）：
-
-| 名字 | 填什么 |
-|---|---|
-| `ZHIPU_KEY` | 智谱开放平台的 API Key |
-| `QQ_EMAIL` | 你的 QQ 邮箱 |
-| `QQ_AUTH_CODE` | QQ 邮箱授权码（邮箱设置里开启 SMTP 后生成） |
-| `ADMIN_TOKEN` | 控制台密码，自己编一个 |
-
-### 6. 开定时任务
+### 5. 开定时任务
 
 Worker → **设置 → 触发器 → Cron 触发器**，加一条：`0 * * * *`
 
-完成。打开 `https://ai-daily-worker.你的子域.workers.dev/`，输入控制台密码就能用。
+### 6. 绑自己的免费域名（可选，更稳）
+
+Worker → **设置 → 域名和路由 → 添加自定义域名**，填你的子域名（比如 `earlybird.你的域名`），确认即可。没有域名也可以跳过，用默认的 workers.dev 地址。
+
+完成。打开面板地址，输入控制台密码就能用。
 
 ## 怎么用
 
@@ -58,8 +53,8 @@ Worker → **设置 → 触发器 → Cron 触发器**，加一条：`0 * * * *`
 
 - 模型默认 `glm-4-flash-250414`（智谱免费模型），每天一封成本 0 元，可在面板里换。
 - 发过的新闻和项目 14 天内不会重复出现。
-- 密钥只放在 Cloudflare 的加密密钥里，不要写进代码提交到 GitHub。
-- 可选：加一个只读 `GH_TOKEN` 密钥，能避免 GitHub 搜索限速导致「开源宝藏」栏目偶尔为空。
+- 密钥也可以不写进代码，改放在 Cloudflare 的「变量和密钥」里（同名即可），效果一样。
+- 可选：加一个只读 `GH_TOKEN`，能避免 GitHub 搜索限速导致「开源宝藏」栏目偶尔为空。
 
 ## 接口（供二次开发）
 
