@@ -1,4 +1,4 @@
-# AI 日报 Worker
+# 早鸟 EarlyBird
 
 每天早上自动抓 AI 新闻和 GitHub 热门项目，用智谱大模型写成一篇日报，发到你的 QQ 邮箱。跑在 Cloudflare Workers 上，免费。
 
@@ -7,8 +7,8 @@
 ### 1. 克隆代码
 
 ```bash
-git clone https://github.com/baibianCN/ai-daily-worker.git
-cd ai-daily-worker
+git clone https://github.com/baibianCN/earlybird.git
+cd earlybird
 ```
 
 ### 2. 建一个 KV 命名空间
